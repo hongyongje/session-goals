@@ -7,6 +7,7 @@
     "assets/overview-en.png",
     "assets/full-list-en.png",
     "assets/states-en.png",
+    "assets/blocked-en.png",
     "assets/progress-en.mp4"
   ],
   "translations": {
@@ -17,6 +18,7 @@
         "assets/overview-ko.png",
         "assets/full-list-ko.png",
         "assets/states-ko.png",
+        "assets/blocked-ko.png",
         "assets/progress-ko.mp4"
       ]
     }

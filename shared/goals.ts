@@ -8,6 +8,8 @@ export const goalsSchema = z
     z.object({
       title: z.string().trim().min(1).max(80),
       status: z.enum(["pending", "active", "blocked", "done"]),
+      ask: z.string().trim().min(1).max(200).optional(),
+      options: z.array(z.string().trim().min(1).max(60)).max(4).optional(),
     }),
   )
   .max(MAX_GOALS);
@@ -24,6 +26,15 @@ export interface GoalSummary {
   /** goals in progress at the same time, in order */
   active: Goal[];
   next: Goal | null;
+  /** blocked goals that say what they need, in order */
+  asking: AskingGoal[];
+}
+
+export type AskingGoal = Goal & { ask: string };
+
+/** The message an option sends. It names the goal when the option alone could belong to another one. */
+export function replyFor(goal: Goal, option: string, asking: Goal[]): string {
+  return asking.length > 1 ? `${goal.title}: ${option}` : option;
 }
 
 export function summarizeGoals(value: unknown): GoalSummary | null {
@@ -39,6 +50,7 @@ export function summarizeGoals(value: unknown): GoalSummary | null {
     total: goals.length,
     current,
     active,
+    asking: goals.filter((goal): goal is AskingGoal => goal.status === "blocked" && goal.ask !== undefined),
     next: goals.find((goal) => goal.status === "pending" && goal !== current) ?? null,
   };
 }

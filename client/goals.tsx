@@ -3,19 +3,23 @@ import {
   type PluginComposerPillItemProps,
   type PluginComposerPillPopoverProps,
   useAgent,
+  usePaseo,
   useTranslation,
 } from "@getpaseo/plugin/client";
-import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { Animated, Text, View } from "react-native";
+import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Platform, Pressable, Text, View } from "react-native";
 import {
+  type AskingGoal,
   type GoalStatus,
   type GoalSummary,
   METADATA_KEY,
+  replyFor,
   summarizeGoals,
 } from "../shared/goals";
 import { messages } from "./messages";
 import { useFlash, useLoop, usePulse, useRun, useStill, useTween, useTweenNumber } from "./motion";
+import { showLastReply } from "./web";
 
 type Colors = PluginChatFooterItemProps["theme"]["colors"];
 
@@ -119,7 +123,72 @@ function RingIcon({ size }: { size: number }) {
   return state ? <Ring size={size} state={state} /> : null;
 }
 
-function GoalsPopover({ agentId, theme }: PluginComposerPillPopoverProps) {
+interface GoalAskProps {
+  agentId: string;
+  goal: AskingGoal;
+  asking: AskingGoal[];
+  theme: PluginChatFooterItemProps["theme"];
+  size: number;
+  onSent?: () => void;
+  children?: ReactNode;
+}
+
+/** What a blocked goal needs, and the replies that unblock it. A press sends the reply as the user. */
+function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalAskProps) {
+  const { colors } = theme;
+  const { t } = useTranslation(messages);
+  const paseo = usePaseo();
+  const toast = useToast();
+  const running = useAgent(agentId, (agent) => agent.status === "running") === true;
+  const [sent, setSent] = useState<string | null>(null);
+  const wasRunning = useRef(running);
+  // The goal can stay blocked after the agent answered, so its options open again at the end of the turn.
+  useEffect(() => {
+    if (wasRunning.current && !running) setSent(null);
+    wasRunning.current = running;
+  }, [running]);
+  async function send(option: string) {
+    setSent(option);
+    try {
+      await paseo.agents.ref(agentId).send(replyFor(goal, option, asking), { activeTurnBehavior: "queue" });
+      onSent?.();
+    } catch (error) {
+      setSent(null);
+      toast.error(error instanceof Error ? `${t("sendFailed")}: ${error.message}` : t("sendFailed"));
+    }
+  }
+  return (
+    <View style={{ gap: 7 }}>
+      <Text style={{ color: colors.foreground, fontSize: size, lineHeight: size * 1.5 }}>{goal.ask}</Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        {(goal.options ?? []).map((option) => (
+          <Pressable
+            key={option}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: sent !== null, selected: sent === option }}
+            disabled={sent !== null}
+            onPress={() => void send(option)}
+            style={({ pressed }) => ({
+              minHeight: 32,
+              justifyContent: "center",
+              paddingHorizontal: 11,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: sent === option ? colors.statusWarning : colors.border,
+              backgroundColor: colors.surface2,
+              opacity: sent !== null && sent !== option ? 0.45 : pressed ? 0.7 : 1,
+            })}
+          >
+            <Text style={{ color: colors.foreground, fontSize: size }}>{option}</Text>
+          </Pressable>
+        ))}
+        {children}
+      </View>
+    </View>
+  );
+}
+
+function GoalsPopover({ agentId, theme, close }: PluginComposerPillPopoverProps) {
   const summary = useGoals(agentId);
   const { t } = useTranslation(messages);
   const { colors, fontSize } = theme;
@@ -130,26 +199,40 @@ function GoalsPopover({ agentId, theme }: PluginComposerPillPopoverProps) {
         {t("heading", { done: summary.done, total: summary.total })}
       </Text>
       {summary.goals.map((goal, index) => (
-        <View key={index} style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          <Icon name={STATUS_ICON[goal.status]} size={15} color={statusColor(colors, goal.status)} />
-          <Text
-            style={{
-              flex: 1,
-              color: goal.status === "done" ? colors.foregroundMuted : colors.foreground,
-              fontSize: fontSize?.base ?? 14,
-              fontWeight: goal === summary.current || goal.status === "active" ? "600" : "400",
-            }}
-          >
-            {goal.title}
-          </Text>
-          <Text
-            style={{
-              color: goal.status === "pending" ? colors.foregroundMuted : statusColor(colors, goal.status),
-              fontSize: fontSize?.sm ?? 12,
-            }}
-          >
-            {t(goal.status)}
-          </Text>
+        <View key={index} style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <Icon name={STATUS_ICON[goal.status]} size={15} color={statusColor(colors, goal.status)} />
+            <Text
+              style={{
+                flex: 1,
+                color: goal.status === "done" ? colors.foregroundMuted : colors.foreground,
+                fontSize: fontSize?.base ?? 14,
+                fontWeight: goal === summary.current || goal.status === "active" ? "600" : "400",
+              }}
+            >
+              {goal.title}
+            </Text>
+            <Text
+              style={{
+                color: goal.status === "pending" ? colors.foregroundMuted : statusColor(colors, goal.status),
+                fontSize: fontSize?.sm ?? 12,
+              }}
+            >
+              {t(goal.status)}
+            </Text>
+          </View>
+          {summary.asking.filter((asking) => asking === goal).map((asking) => (
+            <View key="ask" style={{ paddingLeft: 25 }}>
+              <GoalAsk
+                agentId={agentId}
+                goal={asking}
+                asking={summary.asking}
+                theme={theme}
+                size={fontSize?.sm ?? 12}
+                onSent={close}
+              />
+            </View>
+          ))}
         </View>
       ))}
     </ScrollView>
@@ -333,7 +416,7 @@ function LineRow(props: LineRowProps) {
   const fixed = { flexShrink: 0, fontSize: size };
   const muted = { ...fixed, color: colors.foregroundMuted };
   return (
-    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 8 }}>
+    <View style={{ minHeight: 36, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 8 }}>
       <Text style={{ ...fixed, color: leadColor }}>{lead}</Text>
       <Animated.Text
         numberOfLines={1}
@@ -400,9 +483,10 @@ export function GoalsLine({ agentId, theme, layout }: PluginChatFooterItemProps)
   const flowing = useFlowing(agentId, summary, still);
   const allDone = summary !== null && !summary.current;
   const flash = useFlash(allDone, still, FLASH_MS);
+  const line = useRef<View>(null);
   if (!summary) return null;
   const { colors, fontSize } = theme;
-  const { total, current, active } = summary;
+  const { total, current, active, asking } = summary;
   const state = !current ? "done" : current.status === "blocked" ? "blocked" : "active";
   const row: LineRowProps = {
     summary,
@@ -420,6 +504,7 @@ export function GoalsLine({ agentId, theme, layout }: PluginChatFooterItemProps)
   };
   return (
     <View
+      ref={line}
       style={{
         minHeight: 38,
         marginTop: 10,
@@ -431,6 +516,29 @@ export function GoalsLine({ agentId, theme, layout }: PluginChatFooterItemProps)
     >
       <DoneTint on={allDone} color={colors.statusSuccess} still={still} />
       <LineRow {...row} />
+      {asking.map((goal, index) => (
+        <View key={`${goal.title} ${goal.ask}`} style={{ paddingHorizontal: 8, paddingBottom: 10, gap: 4 }}>
+          {goal !== current ? (
+            <Text style={{ color: colors.foreground, fontSize: row.size, fontWeight: "600" }}>
+              <Text style={{ color: colors.statusWarning, fontWeight: "400" }}>{`${t("blocked")}\u2002`}</Text>
+              {goal.title}
+            </Text>
+          ) : null}
+          <GoalAsk agentId={agentId} goal={goal} asking={asking} theme={theme} size={row.size}>
+            {Platform.OS === "web" && index === 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => showLastReply(line.current, `${colors.statusWarning}40`, still)}
+                style={{ minHeight: 32, justifyContent: "center" }}
+              >
+                <Text style={{ color: colors.foregroundMuted, fontSize: row.size, textDecorationLine: "underline" }}>
+                  {t("showInChat")}
+                </Text>
+              </Pressable>
+            ) : null}
+          </GoalAsk>
+        </View>
+      ))}
       {flash ? (
         <View
           accessibilityElementsHidden

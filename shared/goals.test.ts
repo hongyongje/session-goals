@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type GoalStatus, summarizeGoals } from "./goals.ts";
+import { type GoalStatus, replyFor, summarizeGoals } from "./goals.ts";
 
 const goals = (...statuses: GoalStatus[]) =>
   statuses.map((status, index) => ({ title: `Goal ${index + 1}`, status }));
@@ -33,4 +33,17 @@ test("an empty or malformed list shows nothing", () => {
   for (const value of [undefined, null, [], "x", [{ title: "", status: "done" }], [{ title: "a", status: "?" }]]) {
     assert.equal(summarizeGoals(value), null);
   }
+});
+
+test("only blocked goals ask, and a reply names its goal when several ask", () => {
+  const ask = { ask: "Approve it", options: ["Approved"] };
+  const list = [
+    { title: "A", status: "blocked", ...ask },
+    { title: "B", status: "active", ...ask },
+    { title: "C", status: "blocked" },
+  ];
+  const [goal, ...rest] = summarizeGoals(list)?.asking ?? [];
+  assert.deepEqual([goal?.title, rest.length], ["A", 0]);
+  assert.equal(replyFor(goal!, "Approved", [goal!]), "Approved");
+  assert.equal(replyFor(goal!, "Approved", [goal!, goal!]), "A: Approved");
 });
