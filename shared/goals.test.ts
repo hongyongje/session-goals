@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type GoalStatus, summarizeGoals } from "./goals.ts";
+
+const goals = (...statuses: GoalStatus[]) =>
+  statuses.map((status, index) => ({ title: `Goal ${index + 1}`, status }));
+
+test("the active goal is current and the first pending goal is next", () => {
+  const summary = summarizeGoals(goals("done", "blocked", "active", "pending", "pending"));
+  assert.equal(summary?.current?.title, "Goal 3");
+  assert.equal(summary?.next?.title, "Goal 4");
+  assert.deepEqual([summary?.done, summary?.total], [1, 5]);
+});
+
+test("without an active goal, a blocked goal is current, then a pending one", () => {
+  assert.equal(summarizeGoals(goals("done", "pending", "blocked"))?.current?.status, "blocked");
+  const pending = summarizeGoals(goals("done", "pending"));
+  assert.equal(pending?.current?.title, "Goal 2");
+  assert.equal(pending?.next, null);
+});
+
+test("no goal is current when all are done", () => {
+  assert.equal(summarizeGoals(goals("done", "done"))?.current, null);
+});
+
+test("an empty or malformed list shows nothing", () => {
+  for (const value of [undefined, null, [], "x", [{ title: "", status: "done" }], [{ title: "a", status: "?" }]]) {
+    assert.equal(summarizeGoals(value), null);
+  }
+});

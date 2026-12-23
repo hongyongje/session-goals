@@ -1,0 +1,30 @@
+import { defineTranslations } from "@getpaseo/plugin/client";
+
+export const messages = defineTranslations({
+  resources: {
+    en: {
+      title: "Session goals",
+      heading: "Goals {{done}}/{{total}}",
+      pending: "Waiting",
+      active: "In progress",
+      blocked: "Blocked",
+      done: "Done",
+      now: "Now",
+      next: "Next",
+      allDone: "All done",
+      allDoneLine: "All {{total}} goals are done",
+    },
+    ko: {
+      title: "세션 목표",
+      heading: "목표 {{done}}/{{total}}",
+      pending: "대기",
+      active: "진행 중",
+      blocked: "막힘",
+      done: "완료",
+      now: "지금",
+      next: "다음",
+      allDone: "모두 완료",
+      allDoneLine: "목표 {{total}}개를 모두 끝냈습니다",
+    },
+  },
+});

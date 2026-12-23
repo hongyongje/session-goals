@@ -1,0 +1,27 @@
+import { defineAgentTool } from "@getpaseo/plugin/server";
+import { z } from "zod";
+import { goalsSchema, METADATA_KEY } from "../shared/goals";
+
+export const goalsTool = defineAgentTool({
+  name: "goals_set",
+  title: "Record session goals",
+  description:
+    "Record this session's goals for the user, who sees the current goal, the next goal and the progress above the message box. Call it at every change of a goal, not once at the end. Each call replaces the whole list, so always send every goal in order. Pass an empty list to clear it.",
+  input: z.object({
+    goals: goalsSchema.describe(
+      "Goals in order. title: the outcome in the user's language, ideally 10 characters or fewer in Korean (about 20 in English), because the pill is narrow. status: pending, active (one at a time), blocked (cannot go on without the user or something outside), or done.",
+    ),
+  }),
+  async execute({ goals }, { agent, paseo }) {
+    await paseo.agents.ref(agent.id).setMetadata({ [METADATA_KEY]: goals.length > 0 ? goals : null });
+    const done = goals.filter((goal) => goal.status === "done").length;
+    return { text: goals.length > 0 ? `Goals recorded: ${done}/${goals.length} done.` : "Goals cleared." };
+  },
+});
+
+// Claude Code lists attached tools as deferred. Without loading steps, the agent skips the tool.
+export const GOALS_INSTRUCTIONS = [
+  "The user follows this session's goals in Paseo, above the message box. When a request needs three or more steps, or will take more than a couple of minutes, your first action is to call goals_set with 2 to 7 short goals, even if the steps are simple. If goals_set is only listed as a deferred tool, load it first with ToolSearch, query \"select:mcp__paseo__goals_set\".",
+  "Keep the list live. The moment a goal is finished, call goals_set to mark it done and the next one active before you start on the next goal; you can send that call in parallel with the next goal's first tool call. Never save up several finished goals for one update at the end: the user would see no progress until the work is over. Also call it as soon as a goal is blocked, unblocked, added or dropped, and once more before your final reply so the list matches what really happened.",
+  "When the user moves to a different job, replace the old list. Skip it for quick questions and small edits. Do not mention the tool in your replies.",
+].join("\n\n");

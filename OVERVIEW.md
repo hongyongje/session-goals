@@ -1,0 +1,28 @@
+Session goals shows what an agent is working toward and how far it has come. The agent keeps a short list of goals while it works, and you see that list without reading back through the chat.
+
+## What you see
+
+- A button above the message box with a progress ring, the count and the current goal, such as "2/5 CSV export". Press it to open the full list.
+- One line at the end of the chat with the current goal, the next goal and a progress bar.
+
+Each goal is waiting, in progress, blocked or done. Sessions without goals show nothing.
+
+## How it works
+
+The plugin gives each agent a tool named `goals_set` and adds a short instruction to its system prompt. The instruction asks the agent to list two to seven goals for work with three or more steps, and to update the list whenever a goal finishes or gets blocked. Agents skip it for quick questions and small edits.
+
+New sessions get the tool right away. Sessions that were already open get it with their next message. There is nothing to set up.
+
+## Data
+
+- Goals are stored on your Paseo host, in the metadata of the agent under `session-goals.goals`.
+- The plugin makes no network requests, runs no commands and reads no files.
+- The instruction and the tool calls are part of the conversation, so they go to the provider of that agent like the rest of the chat.
+
+## Limits
+
+- The agent decides when to update the list. An agent can start late or skip an update.
+- The provider must accept tools from Paseo. Other providers, and background agents, show nothing.
+- On narrow screens the line leaves out the next goal.
+- The interface is in English and Korean.
+- It was checked with Claude Code on Paseo 0.22.3 for Windows. The iOS and Android apps and other providers have not been tested.
