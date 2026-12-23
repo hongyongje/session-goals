@@ -6,8 +6,8 @@ import {
   useTranslation,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useMemo } from "react";
-import { Text, View } from "react-native";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { Animated, Text, View } from "react-native";
 import {
   type GoalStatus,
   type GoalSummary,
@@ -15,6 +15,7 @@ import {
   summarizeGoals,
 } from "../shared/goals";
 import { messages } from "./messages";
+import { useFlash, useLoop, usePulse, useRun, useStill, useTween, useTweenNumber } from "./motion";
 
 type Colors = PluginChatFooterItemProps["theme"]["colors"];
 
@@ -39,19 +40,83 @@ function useGoals(agentId: string): GoalSummary | null {
   return useMemo(() => summarizeGoals(value), [value]);
 }
 
-function ringSvg({ done, total, current }: GoalSummary, colors: Colors): string {
-  const length = 2 * Math.PI * 5.5;
+/** True while the agent works on the current goal. */
+function useFlowing(agentId: string, summary: GoalSummary | null, still: boolean): boolean {
+  const running = useAgent(agentId, (agent) => agent.status === "running");
+  return !still && running === true && summary?.current?.status === "active";
+}
+
+const RING = 'cx="7" cy="7" r="5.5" stroke-width="2"';
+const RING_LENGTH = 2 * Math.PI * 5.5;
+
+function svg(body: string): { svg: string } {
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke-linecap="round">${body}</svg>`,
+  };
+}
+
+interface RingState {
+  summary: GoalSummary;
+  colors: Colors;
+  flowing: boolean;
+  still: boolean;
+}
+
+// The host mounts the icon by component identity, so the changing values come through context.
+const RingContext = createContext<RingState | null>(null);
+
+function Ring({ size, state }: { size: number; state: RingState }) {
+  const { summary, colors, flowing, still } = state;
+  const { done, total, current } = summary;
+  const ratio = useTweenNumber(done / total, still);
+  const check = useTweenNumber(current ? 0 : 1, still);
   const color = statusColor(colors, current ? (current.status === "blocked" ? "blocked" : "active") : "done");
-  const mark = !current
-    ? '<path d="m4.4 7.2 1.8 1.8 3.4-3.8" stroke-width="1.6"/>'
-    : current.status === "blocked"
-      ? '<path d="M7 4.2v3.4M7 9.6v.2" stroke-width="1.6"/>'
-      : "";
   const arc =
-    done > 0
-      ? `<circle cx="7" cy="7" r="5.5" stroke-width="2" stroke-linecap="butt" stroke-dasharray="${(length * done) / total} ${length}" transform="rotate(-90 7 7)"/>`
+    ratio > 0
+      ? `<circle ${RING} stroke="${color}" stroke-linecap="butt" stroke-dasharray="${RING_LENGTH * ratio} ${RING_LENGTH}" transform="rotate(-90 7 7)"/>`
       : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" fill="none" stroke="${color}" stroke-linecap="round"><circle cx="7" cy="7" r="5.5" stroke="${colors.foregroundMuted}" stroke-opacity="0.35" stroke-width="2"/>${arc}${mark}</svg>`;
+  const mark =
+    current?.status === "blocked"
+      ? `<path d="M7 4.2v3.4M7 9.6v.2" stroke="${color}" stroke-width="1.6"/>`
+      : check > 0
+        ? `<path d="m4.4 7.2 1.8 1.8 3.4-3.8" stroke="${color}" stroke-width="1.6" stroke-dasharray="${8 * check} 8"/>`
+        : "";
+  return (
+    <View style={{ width: size, height: size }}>
+      <Icon
+        icon={svg(`<circle ${RING} stroke="${colors.foregroundMuted}" stroke-opacity="0.35"/>${arc}${mark}`)}
+        size={size}
+      />
+      {flowing ? <RingLight size={size} color={colors.foreground} /> : null}
+    </View>
+  );
+}
+
+function RingLight({ size, color }: { size: number; color: string }) {
+  const { ref, transform } = useLoop("rotate", 0, 360, 1500);
+  const icon = useMemo(
+    () => svg(`<circle ${RING} stroke="${color}" stroke-linecap="butt" stroke-dasharray="5 ${RING_LENGTH}"/>`),
+    [color],
+  );
+  return (
+    <Animated.View
+      ref={ref}
+      style={{
+        position: "absolute",
+        width: size,
+        height: size,
+        opacity: 0.75,
+        transform,
+      }}
+    >
+      <Icon icon={icon} size={size} />
+    </Animated.View>
+  );
+}
+
+function RingIcon({ size }: { size: number }) {
+  const state = useContext(RingContext);
+  return state ? <Ring size={size} state={state} /> : null;
 }
 
 function GoalsPopover({ agentId, theme }: PluginComposerPillPopoverProps) {
@@ -72,7 +137,7 @@ function GoalsPopover({ agentId, theme }: PluginComposerPillPopoverProps) {
               flex: 1,
               color: goal.status === "done" ? colors.foregroundMuted : colors.foreground,
               fontSize: fontSize?.base ?? 14,
-              fontWeight: goal === summary.current ? "600" : "400",
+              fontWeight: goal === summary.current || goal.status === "active" ? "600" : "400",
             }}
           >
             {goal.title}
@@ -91,81 +156,292 @@ function GoalsPopover({ agentId, theme }: PluginComposerPillPopoverProps) {
   );
 }
 
+const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
+const FLASH_MS = 2600;
+const DONE_CHECK =
+  '<circle cx="7" cy="7" r="5.5" stroke-width="2"/><path d="m4.4 7.2 1.8 1.8 3.4-3.8" stroke-width="1.6"/>';
+
+/** The light success tint that stays while every goal is done. */
+function DoneTint({ on, color, still }: { on: boolean; color: string; still: boolean }) {
+  const opacity = useTween(on ? 0.16 : 0, still);
+  return <Animated.View style={{ ...FILL, backgroundColor: color, opacity }} />;
+}
+
+/**
+ * Covers its parent with solid success color from the left, holds, then fades. `children` repeat the
+ * content in a color that reads on it. The two opposite shifts keep them in place during the sweep.
+ */
+function DoneFlash({ color, children }: { color: string; children: ReactNode }) {
+  const run = useRun(FLASH_MS);
+  const slide = (from: string) =>
+    run.interpolate({ inputRange: [0, 0.2, 1], outputRange: [from, "0%", "0%"] });
+  const opacity = run.interpolate({ inputRange: [0, 0.75, 1], outputRange: [1, 1, 0] });
+  return (
+    <Animated.View
+      style={{ ...FILL, overflow: "hidden", opacity, transform: [{ translateX: slide("-100%") }] }}
+    >
+      <Animated.View
+        style={{ ...FILL, backgroundColor: color, transform: [{ translateX: slide("100%") }] }}
+      >
+        {children}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+/** Draws over the host pill, which has no color props. The pill below keeps the press and the label. */
+function PillDone({ label, colors, size, still }: { label: string; colors: Colors; size: number; still: boolean }) {
+  const [on, setOn] = useState(still);
+  useEffect(() => setOn(true), []);
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      aria-hidden
+      pointerEvents="none"
+      style={{ ...FILL, borderRadius: 999, borderWidth: 1, borderColor: colors.statusSuccess, overflow: "hidden" }}
+    >
+      <DoneTint on={on} color={colors.statusSuccess} still={still} />
+      {label ? (
+        <DoneFlash color={colors.statusSuccess}>
+          <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}>
+            <Icon icon={svg(`<g stroke="${colors.surface0}">${DONE_CHECK}</g>`)} size={14} />
+            <Text numberOfLines={1} style={{ color: colors.surface0, fontSize: size }}>
+              {label}
+            </Text>
+          </View>
+        </DoneFlash>
+      ) : null}
+    </View>
+  );
+}
+
 export function GoalsPill({ agentId, theme, openPopover }: PluginComposerPillItemProps) {
   const summary = useGoals(agentId);
   const { t } = useTranslation(messages);
-  const { colors } = theme;
-  const icon = useMemo(() => (summary ? { svg: ringSvg(summary, colors) } : null), [summary, colors]);
-  if (!summary || !icon) return null;
-  const { done, total, current } = summary;
-  const name = current?.title ?? t("allDone");
+  const { colors, fontSize } = theme;
+  const still = useStill();
+  const flowing = useFlowing(agentId, summary, still);
+  const ring = useMemo(
+    () => (summary ? { summary, colors, flowing, still } : null),
+    [summary, colors, flowing, still],
+  );
+  const allDone = summary !== null && !summary.current;
+  const flash = useFlash(allDone, still, FLASH_MS);
+  if (!summary) return null;
+  const { done, total, current, active } = summary;
+  const name = active.length > 1 ? t("activeCount", { n: active.length }) : (current?.title ?? t("allDone"));
+  const detail = active.length > 1 ? active.map((goal) => goal.title).join(", ") : name;
+  const label = `${done}/${total} ${name}`;
   return (
-    <ComposerPill
-      icon={icon}
-      label={`${done}/${total} ${name}`}
-      title={`${t("heading", { done, total })} · ${current ? `${t(current.status)}: ` : ""}${name}`}
-      onPress={() => openPopover(GoalsPopover)}
+    <RingContext.Provider value={ring}>
+      <View>
+        <ComposerPill
+          icon={RingIcon}
+          label={label}
+          title={`${t("heading", { done, total })} · ${current ? `${t(current.status)}: ` : ""}${detail}`}
+          onPress={() => openPopover(GoalsPopover)}
+        />
+        {allDone ? (
+          <PillDone label={flash ? label : ""} colors={colors} size={fontSize?.sm ?? 12} still={still} />
+        ) : null}
+      </View>
+    </RingContext.Provider>
+  );
+}
+
+const LIGHT_WIDTH = 7;
+
+function Fill({ on, color, still }: { on: boolean; color: string; still: boolean }) {
+  const scaleX = useTween(on ? 1 : 0, still);
+  return (
+    <Animated.View
+      style={{ ...FILL, backgroundColor: color, transformOrigin: "left", transform: [{ scaleX }] }}
     />
   );
 }
 
-export function GoalsLine({ agentId, theme, layout }: PluginChatFooterItemProps) {
-  const summary = useGoals(agentId);
-  const { t } = useTranslation(messages);
-  if (!summary) return null;
-  const { colors, fontSize } = theme;
-  const { goals, done, total, current, next } = summary;
-  const size = fontSize?.sm ?? 12;
+function SegmentLight({ width }: { width: number }) {
+  const { ref, transform } = useLoop("translateX", -LIGHT_WIDTH, width, 1500);
+  return (
+    <Animated.View
+      ref={ref}
+      style={{
+        ...FILL,
+        right: undefined,
+        width: LIGHT_WIDTH,
+        backgroundColor: "#fff",
+        opacity: 0.6,
+        transform,
+      }}
+    />
+  );
+}
+
+interface SegmentProps {
+  status: GoalStatus;
+  index: number;
+  narrow: boolean;
+  flowing: boolean;
+  still: boolean;
+  colors: Colors;
+  hop?: boolean;
+}
+
+function Segment({ status, index, narrow, flowing, still, colors, hop = false }: SegmentProps) {
+  const wide = narrow ? 16 : 24;
+  const width = useTween(flowing ? wide : narrow ? 6 : 11, still, true);
+  const jump = usePulse(hop, still, 400, 550 + index * 80);
+  const translateY = jump.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, -5, 0] });
+  return (
+    <Animated.View style={{ transform: [{ translateY }] }}>
+      <Animated.View style={{ width, height: 5, overflow: "hidden" }}>
+        <View style={{ ...FILL, backgroundColor: colors.foregroundMuted, opacity: 0.35 }} />
+        <Fill
+          on={status !== "pending"}
+          color={statusColor(colors, status === "blocked" ? "blocked" : "active")}
+          still={still}
+        />
+        <Fill on={status === "done"} color={colors.statusSuccess} still={still} />
+        {flowing ? <SegmentLight width={wide} /> : null}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+/** Names of goals in progress on the line. The rest become "+1". */
+const LINE_NAMES = 2;
+
+interface LineRowProps {
+  summary: GoalSummary;
+  title: string;
+  lead: string;
+  leadColor: string;
+  nextLabel: string | null;
+  colors: Colors;
+  size: number;
+  flowing: boolean;
+  still: boolean;
+  hop?: boolean;
+}
+
+function LineRow(props: LineRowProps) {
+  const { summary, title, lead, leadColor, nextLabel, colors, size, flowing, still, hop } = props;
+  const { goals, done, total, active, next } = summary;
+  const more = active.length - LINE_NAMES;
+  const slide = usePulse(title, still, 300);
   const fixed = { flexShrink: 0, fontSize: size };
   const muted = { ...fixed, color: colors.foregroundMuted };
-  const lead = t(!current ? "done" : current.status === "blocked" ? "blocked" : "now");
-  const leadColor = statusColor(colors, !current ? "done" : current.status === "blocked" ? "blocked" : "active");
   return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 9,
-        minHeight: 38,
-        marginTop: 10,
-        paddingHorizontal: 4,
-        borderTopWidth: 1,
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-      }}
-    >
+    <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 8 }}>
       <Text style={{ ...fixed, color: leadColor }}>{lead}</Text>
-      <Text
+      <Animated.Text
         numberOfLines={1}
-        style={{ flexShrink: 1, color: colors.foreground, fontSize: size, fontWeight: "600" }}
+        style={{
+          flexShrink: 1,
+          color: colors.foreground,
+          fontSize: size,
+          fontWeight: "600",
+          opacity: slide,
+          transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [12, 0] }) }],
+        }}
       >
-        {current?.title ?? t("allDoneLine", { total })}
-      </Text>
-      {next && !layout.compact ? (
-        <>
-          <Text style={{ ...muted, marginLeft: 12 }}>{t("next")}</Text>
-          <Text numberOfLines={1} style={{ ...muted, flexShrink: 1 }}>
-            {next.title}
-          </Text>
-        </>
+        {title}
+      </Animated.Text>
+      {more > 0 ? <Text style={muted}>+{more}</Text> : null}
+      {next && nextLabel ? (
+        <Text numberOfLines={1} style={{ ...muted, flexShrink: 100, marginLeft: 12 }}>
+          {`${nextLabel}\u2002${next.title}`}
+        </Text>
       ) : null}
       <View style={{ flex: 1 }} />
       <View style={{ flexDirection: "row", flexShrink: 0, gap: 2 }}>
         {goals.map((goal, index) => (
-          <View
+          <Segment
             key={index}
-            style={{
-              width: goals.length > 7 ? 6 : 11,
-              height: 5,
-              backgroundColor: statusColor(colors, goal.status),
-              opacity: goal.status === "pending" ? 0.35 : 1,
-            }}
+            status={goal.status}
+            index={index}
+            narrow={goals.length > 7}
+            flowing={flowing && goal.status === "active"}
+            still={still}
+            colors={colors}
+            hop={hop}
           />
         ))}
       </View>
       <Text style={muted}>
         {done}/{total}
       </Text>
+    </View>
+  );
+}
+
+function LineFlash({ row }: { row: LineRowProps }) {
+  const { colors } = row;
+  const [hop, setHop] = useState(false);
+  useEffect(() => setHop(true), []);
+  const ink = colors.surface0;
+  return (
+    <DoneFlash color={colors.statusSuccess}>
+      <LineRow
+        {...row}
+        leadColor={ink}
+        colors={{ ...colors, foreground: ink, foregroundMuted: ink, statusSuccess: ink }}
+        hop={hop}
+      />
+    </DoneFlash>
+  );
+}
+
+export function GoalsLine({ agentId, theme, layout }: PluginChatFooterItemProps) {
+  const summary = useGoals(agentId);
+  const { t } = useTranslation(messages);
+  const still = useStill();
+  const flowing = useFlowing(agentId, summary, still);
+  const allDone = summary !== null && !summary.current;
+  const flash = useFlash(allDone, still, FLASH_MS);
+  if (!summary) return null;
+  const { colors, fontSize } = theme;
+  const { total, current, active } = summary;
+  const state = !current ? "done" : current.status === "blocked" ? "blocked" : "active";
+  const row: LineRowProps = {
+    summary,
+    title:
+      active.length > 1
+        ? active.slice(0, LINE_NAMES).map((goal) => goal.title).join(" · ")
+        : (current?.title ?? t("allDoneLine", { total })),
+    lead: t(state === "active" ? "now" : state),
+    leadColor: statusColor(colors, state),
+    nextLabel: layout.compact ? null : t("next"),
+    colors,
+    size: fontSize?.sm ?? 12,
+    flowing,
+    still,
+  };
+  return (
+    <View
+      style={{
+        minHeight: 38,
+        marginTop: 10,
+        borderTopWidth: 1,
+        borderBottomWidth: 1,
+        borderColor: allDone ? colors.statusSuccess : colors.border,
+        overflow: "hidden",
+      }}
+    >
+      <DoneTint on={allDone} color={colors.statusSuccess} still={still} />
+      <LineRow {...row} />
+      {flash ? (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          aria-hidden
+          pointerEvents="none"
+          style={FILL}
+        >
+          <LineFlash row={row} />
+        </View>
+      ) : null}
     </View>
   );
 }

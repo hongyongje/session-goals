@@ -12,6 +12,12 @@ test("the active goal is current and the first pending goal is next", () => {
   assert.deepEqual([summary?.done, summary?.total], [1, 5]);
 });
 
+test("goals in progress at the same time are all active, and next skips them", () => {
+  const summary = summarizeGoals(goals("done", "active", "active", "active", "pending"));
+  assert.deepEqual(summary?.active.map((goal) => goal.title), ["Goal 2", "Goal 3", "Goal 4"]);
+  assert.equal(summary?.next?.title, "Goal 5");
+});
+
 test("without an active goal, a blocked goal is current, then a pending one", () => {
   assert.equal(summarizeGoals(goals("done", "pending", "blocked"))?.current?.status, "blocked");
   const pending = summarizeGoals(goals("done", "pending"));

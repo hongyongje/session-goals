@@ -2,7 +2,7 @@
 
 A [Paseo](https://paseo.sh) plugin that shows each session's goals, the current one and the progress above the message box and at the end of the chat.
 
-![The goal list opened from the button above the message box](assets/goal-list-en.png)
+![The current goal, the next goal and the progress at the end of the chat, and the button above the message box](assets/overview-en.png)
 
 See [OVERVIEW.md](OVERVIEW.md) for how it works, what it stores and its limits. 한국어 설명은 [OVERVIEW.ko.md](OVERVIEW.ko.md)에 있습니다.
 

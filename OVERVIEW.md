@@ -4,8 +4,11 @@ Session goals shows what an agent is working toward and how far it has come. The
 
 - A button above the message box with a progress ring, the count and the current goal, such as "2/5 CSV export". Press it to open the full list.
 - One line at the end of the chat with the current goal, the next goal and a progress bar.
+- When the agent works on several goals at once, the line shows two names and the number of the others, and the button shows how many are in progress.
 
-Each goal is waiting, in progress, blocked or done. Sessions without goals show nothing.
+Each goal is waiting, in progress, blocked or done. While the agent works on a goal, a light moves along the ring and the bar. It stops when the agent stops. When every goal is done, the button and the line fill with green for about two seconds and then keep a light green tint. With reduced motion turned on in the system settings, the colors change without movement.
+
+Sessions without goals show nothing.
 
 ## How it works
 

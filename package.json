@@ -1,16 +1,13 @@
 {
-  "name": "session-goals",
-  "private": true,
-  "version": "1.0.0",
+  "name": "paseo-session-goals",
+  "version": "1.1.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
     "OVERVIEW.*.md",
-    "index.client.ts",
     "assets/",
     "index.client.tsx",
     "index.server.ts",
-    "index.server.tsx",
     "client/",
     "server/",
     "shared/"

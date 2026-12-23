@@ -2,12 +2,23 @@
   "id": "session-goals",
   "name": "Session goals",
   "description": "Shows each session's goals, the current one and the progress above the message box and at the end of the chat",
-  "media": ["assets/goal-list-en.png", "assets/current-goal-en.png"],
+  "icon": "assets/icon.png",
+  "media": [
+    "assets/overview-en.png",
+    "assets/full-list-en.png",
+    "assets/states-en.png",
+    "assets/progress-en.mp4"
+  ],
   "translations": {
     "ko": {
       "name": "세션 목표",
       "description": "세션의 목표와 진행 상태를 입력창 위 버튼과 채팅 끝 한 줄로 보여 줍니다",
-      "media": ["assets/goal-list-ko.png", "assets/current-goal-ko.png"]
+      "media": [
+        "assets/overview-ko.png",
+        "assets/full-list-ko.png",
+        "assets/states-ko.png",
+        "assets/progress-ko.mp4"
+      ]
     }
   },
   "requirements": {
