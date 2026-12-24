@@ -11,6 +11,7 @@ import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, 
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import {
   type AskingGoal,
+  chosenOption,
   type GoalStatus,
   type GoalSummary,
   METADATA_KEY,
@@ -133,27 +134,109 @@ interface GoalAskProps {
   children?: ReactNode;
 }
 
+/**
+ * What the user last sent while a goal asks, from the chat, another plugin's buttons or this one. It
+ * clears at the end of the turn: a goal that is still blocked then needs another reply.
+ */
+function useReply(agentId: string): [string | null, (reply: string | null) => void] {
+  const paseo = usePaseo();
+  const running = useAgent(agentId, (agent) => agent.status === "running") === true;
+  const [reply, setReply] = useState<string | null>(null);
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running) setReply(null);
+    wasRunning.current = running;
+  }, [running]);
+  useEffect(() => {
+    const { timeline } = paseo.agents.ref(agentId);
+    let mounted = true;
+    const stop = timeline.subscribe(({ event }) => {
+      if (event.type === "timeline" && event.item.type === "user_message") setReply(event.item.text);
+    });
+    // Opened during the turn that the reply started, such as on a second device.
+    if (wasRunning.current) {
+      timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true }).then(
+        ({ entries }) => {
+          const last = entries
+            .map(({ item }) => item)
+            .filter((item) => item.type === "user_message" || (item.type === "tool_call" && item.name.endsWith("goals_set")))
+            .at(-1);
+          if (mounted && wasRunning.current && last?.type === "user_message") setReply(last.text);
+        },
+        () => {},
+      );
+    }
+    return () => {
+      mounted = false;
+      stop();
+    };
+  }, [paseo, agentId]);
+  return [reply, setReply];
+}
+
+interface OptionButtonProps {
+  option: string;
+  chosen: string | null;
+  colors: Colors;
+  size: number;
+  still: boolean;
+  onPress: () => void;
+}
+
+function OptionButton({ option, chosen, colors, size, still, onPress }: OptionButtonProps) {
+  const on = chosen === option;
+  const opacity = useTween(chosen !== null && !on ? 0.4 : 1, still);
+  const fill = useTween(on ? 0.2 : 0, still);
+  const pop = usePulse(on, still, 420);
+  const scale = on ? pop.interpolate({ inputRange: [0, 0.4, 1], outputRange: [1, 1.07, 1] }) : 1;
+  return (
+    <Animated.View style={{ opacity, transform: [{ scale }] }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: chosen !== null, selected: on }}
+        disabled={chosen !== null}
+        onPress={onPress}
+        style={({ pressed }) => ({
+          minHeight: 32,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 5,
+          paddingHorizontal: 11,
+          borderRadius: 6,
+          borderWidth: 1,
+          overflow: "hidden",
+          borderColor: on ? colors.statusSuccess : colors.border,
+          backgroundColor: colors.surface2,
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <Animated.View
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: fill, backgroundColor: colors.statusSuccess }}
+        />
+        {on ? <Icon name="Check" size={size + 1} color={colors.statusSuccess} /> : null}
+        <Text style={{ color: colors.foreground, fontSize: size }}>{option}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 /** What a blocked goal needs, and the replies that unblock it. A press sends the reply as the user. */
 function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalAskProps) {
   const { colors } = theme;
   const { t } = useTranslation(messages);
   const paseo = usePaseo();
   const toast = useToast();
-  const running = useAgent(agentId, (agent) => agent.status === "running") === true;
-  const [sent, setSent] = useState<string | null>(null);
-  const wasRunning = useRef(running);
-  // The goal can stay blocked after the agent answered, so its options open again at the end of the turn.
-  useEffect(() => {
-    if (wasRunning.current && !running) setSent(null);
-    wasRunning.current = running;
-  }, [running]);
+  const still = useStill();
+  const [reply, setReply] = useReply(agentId);
+  const chosen = reply === null ? null : chosenOption(goal, reply, asking);
   async function send(option: string) {
-    setSent(option);
+    const text = replyFor(goal, option, asking);
+    setReply(text);
     try {
-      await paseo.agents.ref(agentId).send(replyFor(goal, option, asking), { activeTurnBehavior: "queue" });
+      await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "queue" });
       onSent?.();
     } catch (error) {
-      setSent(null);
+      setReply(null);
       toast.error(error instanceof Error ? `${t("sendFailed")}: ${error.message}` : t("sendFailed"));
     }
   }
@@ -162,28 +245,24 @@ function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalA
       <Text style={{ color: colors.foreground, fontSize: size, lineHeight: size * 1.5 }}>{goal.ask}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
         {(goal.options ?? []).map((option) => (
-          <Pressable
+          <OptionButton
             key={option}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: sent !== null, selected: sent === option }}
-            disabled={sent !== null}
+            option={option}
+            chosen={chosen}
+            colors={colors}
+            size={size}
+            still={still}
             onPress={() => void send(option)}
-            style={({ pressed }) => ({
-              minHeight: 32,
-              justifyContent: "center",
-              paddingHorizontal: 11,
-              borderRadius: 6,
-              borderWidth: 1,
-              borderColor: sent === option ? colors.statusWarning : colors.border,
-              backgroundColor: colors.surface2,
-              opacity: sent !== null && sent !== option ? 0.45 : pressed ? 0.7 : 1,
-            })}
-          >
-            <Text style={{ color: colors.foreground, fontSize: size }}>{option}</Text>
-          </Pressable>
+          />
         ))}
         {children}
       </View>
+      {reply !== null && chosen === null && asking.length === 1 ? (
+        <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: size, lineHeight: size * 1.5 }}>
+          <Text style={{ color: colors.statusSuccess }}>{`${t("yourReply")}\u2002`}</Text>
+          {reply}
+        </Text>
+      ) : null}
     </View>
   );
 }

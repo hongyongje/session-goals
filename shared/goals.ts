@@ -37,6 +37,19 @@ export function replyFor(goal: Goal, option: string, asking: Goal[]): string {
   return asking.length > 1 ? `${goal.title}: ${option}` : option;
 }
 
+/** The option that a message from the user picks, also when the message words it a little differently. */
+export function chosenOption(goal: Goal, reply: string, asking: Goal[]): string | null {
+  if (asking.some((other) => other !== goal && reply.startsWith(`${other.title}: `))) return null;
+  const options = goal.options ?? [];
+  const text = reply.trim();
+  if (options.includes(text)) return text;
+  // Short options such as "No" must match exactly: "Not yet" contains one.
+  const near = options.filter(
+    (option) => Math.min(option.length, text.length) > 3 && (text.includes(option) || option.includes(text)),
+  );
+  return near.length === 1 ? near[0]! : null;
+}
+
 export function summarizeGoals(value: unknown): GoalSummary | null {
   const parsed = goalsSchema.safeParse(value);
   if (!parsed.success || parsed.data.length === 0) return null;

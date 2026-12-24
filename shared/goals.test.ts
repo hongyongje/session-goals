@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type GoalStatus, replyFor, summarizeGoals } from "./goals.ts";
+import { chosenOption, type GoalStatus, replyFor, summarizeGoals } from "./goals.ts";
 
 const goals = (...statuses: GoalStatus[]) =>
   statuses.map((status, index) => ({ title: `Goal ${index + 1}`, status }));
@@ -46,4 +46,19 @@ test("only blocked goals ask, and a reply names its goal when several ask", () =
   assert.deepEqual([goal?.title, rest.length], ["A", 0]);
   assert.equal(replyFor(goal!, "Approved", [goal!]), "Approved");
   assert.equal(replyFor(goal!, "Approved", [goal!, goal!]), "A: Approved");
+});
+
+test("a message picks the option it names", () => {
+  const goal = { title: "Print", status: "blocked" as const, options: ["Print in color", "Print in black"] };
+  const other = { title: "Cover", status: "blocked" as const, options: ["Print in color"] };
+  const pick = (reply: string) => chosenOption(goal, reply, [goal, other]);
+  assert.equal(pick("Print in color"), "Print in color");
+  assert.equal(pick("Print: Print in black"), "Print in black");
+  assert.equal(pick("in color"), "Print in color");
+  assert.equal(pick("Print in"), null);
+  assert.equal(pick("Cover: Print in color"), null);
+  assert.equal(pick("What is left?"), null);
+  const short = { title: "Send", status: "blocked" as const, options: ["Yes", "No"] };
+  assert.equal(chosenOption(short, "No", [short]), "No");
+  assert.equal(chosenOption(short, "Not yet", [short]), null);
 });
