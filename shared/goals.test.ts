@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chosenOption, type GoalStatus, replyFor, summarizeGoals } from "./goals.ts";
+import { chosenOption, type GoalStatus, replyFor, replyTo, summarizeGoals } from "./goals.ts";
 
 const goals = (...statuses: GoalStatus[]) =>
   statuses.map((status, index) => ({ title: `Goal ${index + 1}`, status }));
@@ -61,4 +61,34 @@ test("a message picks the option it names", () => {
   const short = { title: "Send", status: "blocked" as const, options: ["Yes", "No"] };
   assert.equal(chosenOption(short, "No", [short]), "No");
   assert.equal(chosenOption(short, "Not yet", [short]), null);
+});
+
+test("every option that is sent picks itself, also a short one with the goal name", () => {
+  const list = [
+    { title: "Send", status: "blocked" as const, options: ["Yes", "No"] },
+    { title: "Send: Copy", status: "blocked" as const, options: ["Yes", "No", "Send: Copy: A", "Send: Copy: AB"] },
+    { title: "배포", status: "blocked" as const, options: ["네", "보류"] },
+  ];
+  for (const asking of [list, list.slice(0, 1), list.slice(1, 2)]) {
+    for (const goal of asking) {
+      for (const option of goal.options) {
+        const sent = replyFor(goal, option, asking);
+        for (const other of asking) {
+          assert.equal(chosenOption(other, sent, asking), other === goal ? option : null, `${other.title} < ${sent}`);
+        }
+      }
+    }
+  }
+});
+
+test("a reply is the last message that is not for another goal", () => {
+  const [a, b] = [
+    { title: "A", status: "blocked" as const },
+    { title: "B", status: "blocked" as const },
+  ];
+  assert.equal(replyTo(a, [], [a, b]), null);
+  assert.equal(replyTo(a, ["B: Yes"], [a, b]), null);
+  assert.equal(replyTo(a, ["A: Yes", "B: No"], [a, b]), "A: Yes");
+  assert.equal(replyTo(b, ["A: Yes", "B: No"], [a, b]), "B: No");
+  assert.equal(replyTo(a, ["A: Yes", "Wait"], [a, b]), "Wait");
 });

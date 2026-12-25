@@ -37,12 +37,29 @@ export function replyFor(goal: Goal, option: string, asking: Goal[]): string {
   return asking.length > 1 ? `${goal.title}: ${option}` : option;
 }
 
+/** Length of the goal name that a message starts with, as replyFor writes it. */
+function nameLength(goal: Goal, message: string): number {
+  const name = `${goal.title}: `;
+  return message.startsWith(name) ? name.length : 0;
+}
+
+/** The longest name counts: "Print: Cover: Yes" is for the goal "Print: Cover", not for "Print". */
+function namesOther(goal: Goal, message: string, asking: Goal[]): boolean {
+  return asking.some((other) => nameLength(other, message) > nameLength(goal, message));
+}
+
+/** The last message that is not for another goal. */
+export function replyTo(goal: Goal, sent: string[], asking: Goal[]): string | null {
+  return sent.filter((message) => !namesOther(goal, message, asking)).at(-1) ?? null;
+}
+
 /** The option that a message from the user picks, also when the message words it a little differently. */
 export function chosenOption(goal: Goal, reply: string, asking: Goal[]): string | null {
-  if (asking.some((other) => other !== goal && reply.startsWith(`${other.title}: `))) return null;
+  if (namesOther(goal, reply, asking)) return null;
   const options = goal.options ?? [];
-  const text = reply.trim();
-  if (options.includes(text)) return text;
+  const text = reply.slice(nameLength(goal, reply)).trim();
+  const exact = [reply.trim(), text].find((it) => options.includes(it));
+  if (exact !== undefined) return exact;
   // Short options such as "No" must match exactly: "Not yet" contains one.
   const near = options.filter(
     (option) => Math.min(option.length, text.length) > 3 && (text.includes(option) || option.includes(text)),

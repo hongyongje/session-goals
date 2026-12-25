@@ -7,7 +7,17 @@ import {
   useTranslation,
 } from "@getpaseo/plugin/client";
 import { ComposerPill, Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import {
   type AskingGoal,
@@ -16,6 +26,7 @@ import {
   type GoalSummary,
   METADATA_KEY,
   replyFor,
+  replyTo,
   summarizeGoals,
 } from "../shared/goals";
 import { messages } from "./messages";
@@ -135,33 +146,36 @@ interface GoalAskProps {
 }
 
 /**
- * What the user last sent while a goal asks, from the chat, another plugin's buttons or this one. It
- * clears at the end of the turn: a goal that is still blocked then needs another reply.
+ * What the user sent while a goal asks, in order, from the chat, another plugin's buttons or this one.
+ * It clears at the end of the turn: a goal that is still blocked then needs another reply.
  */
-function useReply(agentId: string): [string | null, (reply: string | null) => void] {
+function useSent(agentId: string): [string[], Dispatch<SetStateAction<string[]>>] {
   const paseo = usePaseo();
   const running = useAgent(agentId, (agent) => agent.status === "running") === true;
-  const [reply, setReply] = useState<string | null>(null);
+  const [sent, setSent] = useState<string[]>([]);
   const wasRunning = useRef(running);
   useEffect(() => {
-    if (wasRunning.current && !running) setReply(null);
+    if (wasRunning.current && !running) setSent([]);
     wasRunning.current = running;
   }, [running]);
   useEffect(() => {
     const { timeline } = paseo.agents.ref(agentId);
     let mounted = true;
     const stop = timeline.subscribe(({ event }) => {
-      if (event.type === "timeline" && event.item.type === "user_message") setReply(event.item.text);
+      if (event.type !== "timeline" || event.item.type !== "user_message") return;
+      const { text } = event.item;
+      setSent((before) => [...before, text]);
     });
     // Opened during the turn that the reply started, such as on a second device.
     if (wasRunning.current) {
       timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true }).then(
         ({ entries }) => {
-          const last = entries
-            .map(({ item }) => item)
-            .filter((item) => item.type === "user_message" || (item.type === "tool_call" && item.name.endsWith("goals_set")))
-            .at(-1);
-          if (mounted && wasRunning.current && last?.type === "user_message") setReply(last.text);
+          let texts: string[] = [];
+          for (const { item } of entries) {
+            if (item.type === "user_message") texts.push(item.text);
+            else if (item.type === "tool_call" && item.name.endsWith("goals_set")) texts = [];
+          }
+          if (mounted && wasRunning.current) setSent((after) => [...texts, ...after]);
         },
         () => {},
       );
@@ -171,7 +185,28 @@ function useReply(agentId: string): [string | null, (reply: string | null) => vo
       stop();
     };
   }, [paseo, agentId]);
-  return [reply, setReply];
+  return [sent, setSent];
+}
+
+/**
+ * The user's messages that wait for the turn to end, also those sent from another view or device. After
+ * a stop they wait for the next message instead, so the replies open again.
+ */
+function useQueued(agentId: string): string[] {
+  const paseo = usePaseo();
+  const [queued, setQueued] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      return paseo.agents.ref(agentId).queue.subscribe(
+        ({ items }) =>
+          setQueued(items.filter((item) => item.sender.kind === "user" && !item.held).map((item) => item.text)),
+        { onError: () => {} },
+      );
+    } catch {
+      // An older or disconnected host has no queue to read. The replies work without the mark.
+    }
+  }, [paseo, agentId]);
+  return queued;
 }
 
 interface OptionButtonProps {
@@ -190,7 +225,7 @@ function OptionButton({ option, chosen, colors, size, still, onPress }: OptionBu
   const pop = usePulse(on, still, 420);
   const scale = on ? pop.interpolate({ inputRange: [0, 0.4, 1], outputRange: [1, 1.07, 1] }) : 1;
   return (
-    <Animated.View style={{ opacity, transform: [{ scale }] }}>
+    <Animated.View style={{ maxWidth: "100%", opacity, transform: [{ scale }] }}>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: chosen !== null, selected: on }}
@@ -202,6 +237,7 @@ function OptionButton({ option, chosen, colors, size, still, onPress }: OptionBu
           alignItems: "center",
           gap: 5,
           paddingHorizontal: 11,
+          paddingVertical: 6,
           borderRadius: 6,
           borderWidth: 1,
           overflow: "hidden",
@@ -214,7 +250,7 @@ function OptionButton({ option, chosen, colors, size, still, onPress }: OptionBu
           style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: fill, backgroundColor: colors.statusSuccess }}
         />
         {on ? <Icon name="Check" size={size + 1} color={colors.statusSuccess} /> : null}
-        <Text style={{ color: colors.foreground, fontSize: size }}>{option}</Text>
+        <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: size }}>{option}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -227,16 +263,20 @@ function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalA
   const paseo = usePaseo();
   const toast = useToast();
   const still = useStill();
-  const [reply, setReply] = useReply(agentId);
-  const chosen = reply === null ? null : chosenOption(goal, reply, asking);
+  const [sent, setSent] = useSent(agentId);
+  const queued = useQueued(agentId);
+  const reply = replyTo(goal, sent, asking);
+  // A waiting message can be about something else, so only one that picks an option counts.
+  const waiting = queued.map((message) => chosenOption(goal, message, asking)).filter((option) => option !== null);
+  const chosen = waiting.at(-1) ?? (reply === null ? null : chosenOption(goal, reply, asking));
   async function send(option: string) {
     const text = replyFor(goal, option, asking);
-    setReply(text);
+    setSent((before) => [...before, text]);
     try {
       await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "queue" });
       onSent?.();
     } catch (error) {
-      setReply(null);
+      setSent((before) => before.filter((message) => message !== text));
       toast.error(error instanceof Error ? `${t("sendFailed")}: ${error.message}` : t("sendFailed"));
     }
   }
