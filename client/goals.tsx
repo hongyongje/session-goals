@@ -21,7 +21,7 @@ import {
 import { Animated, Platform, Pressable, Text, View } from "react-native";
 import {
   type AskingGoal,
-  chosenOption,
+  chosenOptions,
   type GoalStatus,
   type GoalSummary,
   METADATA_KEY,
@@ -211,52 +211,64 @@ function useQueued(agentId: string): string[] {
 
 interface OptionButtonProps {
   option: string;
-  chosen: string | null;
+  /** Ticked in a goal that takes several options, before it is sent. */
+  picked: boolean | null;
+  /** The options that were sent. */
+  chosen: string[];
   colors: Colors;
   size: number;
   still: boolean;
   onPress: () => void;
 }
 
-function OptionButton({ option, chosen, colors, size, still, onPress }: OptionButtonProps) {
-  const on = chosen === option;
-  const opacity = useTween(chosen !== null && !on ? 0.4 : 1, still);
-  const fill = useTween(on ? 0.2 : 0, still);
+function OptionButton({ option, picked, chosen, colors, size, still, onPress }: OptionButtonProps) {
+  const sent = chosen.length > 0;
+  const on = chosen.includes(option);
+  const marked = on || (!sent && picked === true);
+  const color = on ? colors.statusSuccess : ACTIVE_COLOR;
+  const opacity = useTween(sent && !on ? 0.4 : 1, still);
+  const fill = useTween(marked ? 0.2 : 0, still);
   const pop = usePulse(on, still, 420);
   const scale = on ? pop.interpolate({ inputRange: [0, 0.4, 1], outputRange: [1, 1.07, 1] }) : 1;
+  const icon = on ? "Check" : picked === null || sent ? null : picked ? "SquareCheck" : "Square";
   return (
     <Animated.View style={{ maxWidth: "100%", opacity, transform: [{ scale }] }}>
       <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: chosen !== null, selected: on }}
-        disabled={chosen !== null}
+        accessibilityRole={picked === null ? "button" : "checkbox"}
+        aria-checked={picked === null ? undefined : marked}
+        aria-selected={picked === null ? on : undefined}
+        aria-disabled={sent}
+        disabled={sent}
         onPress={onPress}
         style={({ pressed }) => ({
           minHeight: 32,
           flexDirection: "row",
           alignItems: "center",
-          gap: 5,
+          gap: 6,
           paddingHorizontal: 11,
           paddingVertical: 6,
           borderRadius: 6,
           borderWidth: 1,
           overflow: "hidden",
-          borderColor: on ? colors.statusSuccess : colors.border,
+          borderColor: marked ? color : colors.border,
           backgroundColor: colors.surface2,
           opacity: pressed ? 0.7 : 1,
         })}
       >
         <Animated.View
-          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: fill, backgroundColor: colors.statusSuccess }}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: fill, backgroundColor: color }}
         />
-        {on ? <Icon name="Check" size={size + 1} color={colors.statusSuccess} /> : null}
+        {icon ? <Icon name={icon} size={size + 1} color={marked ? color : colors.foregroundMuted} /> : null}
         <Text style={{ flexShrink: 1, color: colors.foreground, fontSize: size }}>{option}</Text>
       </Pressable>
     </Animated.View>
   );
 }
 
-/** What a blocked goal needs, and the replies that unblock it. A press sends the reply as the user. */
+/**
+ * What a blocked goal needs, and the replies that unblock it. A press sends the reply as the user. A
+ * goal that takes several options collects them first and sends them as one message.
+ */
 function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalAskProps) {
   const { colors } = theme;
   const { t } = useTranslation(messages);
@@ -265,39 +277,70 @@ function GoalAsk({ agentId, goal, asking, theme, size, onSent, children }: GoalA
   const still = useStill();
   const [sent, setSent] = useSent(agentId);
   const queued = useQueued(agentId);
+  const [ticked, setTicked] = useState<string[]>([]);
+  const options = goal.options ?? [];
+  const multiple = goal.multiple === true && options.length > 1;
+  const picked = options.filter((option) => ticked.includes(option));
   const reply = replyTo(goal, sent, asking);
-  // A waiting message can be about something else, so only one that picks an option counts.
-  const waiting = queued.map((message) => chosenOption(goal, message, asking)).filter((option) => option !== null);
-  const chosen = waiting.at(-1) ?? (reply === null ? null : chosenOption(goal, reply, asking));
-  async function send(option: string) {
-    const text = replyFor(goal, option, asking);
+  const picks = (from: string[]) =>
+    from.map((message) => chosenOptions(goal, message, asking)).filter((found) => found.length > 0).at(-1);
+  // A waiting message can be about something else, so only one that picks an option counts. Several
+  // blocked goals can get a message each, so an older one can hold the answer to this goal.
+  const chosen = picks(queued) ?? picks(asking.length > 1 ? sent : reply === null ? [] : [reply]) ?? [];
+  async function send(answer: string[]) {
+    const text = replyFor(goal, answer, asking);
     setSent((before) => [...before, text]);
     try {
       await paseo.agents.ref(agentId).send(text, { activeTurnBehavior: "queue" });
+      setTicked([]);
       onSent?.();
     } catch (error) {
       setSent((before) => before.filter((message) => message !== text));
       toast.error(error instanceof Error ? `${t("sendFailed")}: ${error.message}` : t("sendFailed"));
     }
   }
+  function toggle(option: string) {
+    setTicked((now) => (now.includes(option) ? now.filter((other) => other !== option) : [...now, option]));
+  }
   return (
     <View style={{ gap: 7 }}>
       <Text style={{ color: colors.foreground, fontSize: size, lineHeight: size * 1.5 }}>{goal.ask}</Text>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-        {(goal.options ?? []).map((option) => (
+        {options.map((option) => (
           <OptionButton
             key={option}
             option={option}
+            picked={multiple ? picked.includes(option) : null}
             chosen={chosen}
             colors={colors}
             size={size}
             still={still}
-            onPress={() => void send(option)}
+            onPress={() => (multiple ? toggle(option) : void send([option]))}
           />
         ))}
+        {multiple && chosen.length === 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            aria-disabled={picked.length === 0}
+            disabled={picked.length === 0}
+            onPress={() => void send(picked)}
+            style={({ pressed }) => ({
+              minHeight: 32,
+              justifyContent: "center",
+              paddingHorizontal: 13,
+              borderRadius: 6,
+              backgroundColor: colors.foreground,
+              opacity: picked.length === 0 ? 0.35 : pressed ? 0.7 : 1,
+            })}
+          >
+            <Text style={{ color: colors.surface0, fontSize: size, fontWeight: "600" }}>
+              {picked.length > 0 ? t("sendCount", { n: picked.length }) : t("send")}
+            </Text>
+          </Pressable>
+        ) : null}
         {children}
       </View>
-      {reply !== null && chosen === null && asking.length === 1 ? (
+      {reply !== null && chosen.length === 0 && asking.length === 1 ? (
         <Text numberOfLines={2} style={{ color: colors.foreground, fontSize: size, lineHeight: size * 1.5 }}>
           <Text style={{ color: colors.statusSuccess }}>{`${t("yourReply")}\u2002`}</Text>
           {reply}
@@ -348,7 +391,7 @@ function GoalsPopover({ agentId, theme, close }: PluginComposerPillPopoverProps)
                 asking={summary.asking}
                 theme={theme}
                 size={fontSize?.sm ?? 12}
-                onSent={close}
+                onSent={summary.asking.length === 1 ? close : undefined}
               />
             </View>
           ))}

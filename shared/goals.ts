@@ -9,7 +9,8 @@ export const goalsSchema = z
       title: z.string().trim().min(1).max(80),
       status: z.enum(["pending", "active", "blocked", "done"]),
       ask: z.string().trim().min(1).max(200).optional(),
-      options: z.array(z.string().trim().min(1).max(60)).max(4).optional(),
+      options: z.array(z.string().trim().min(1).max(60)).max(8).optional(),
+      multiple: z.boolean().optional(),
     }),
   )
   .max(MAX_GOALS);
@@ -32,15 +33,16 @@ export interface GoalSummary {
 
 export type AskingGoal = Goal & { ask: string };
 
-/** The message an option sends. It names the goal when the option alone could belong to another one. */
-export function replyFor(goal: Goal, option: string, asking: Goal[]): string {
-  return asking.length > 1 ? `${goal.title}: ${option}` : option;
+/** The message that picked options send. It names the goal when an option alone could belong to another one. */
+export function replyFor(goal: Goal, picked: string[], asking: Goal[]): string {
+  const list = picked.length > 1 ? `\n${picked.map((option) => `- ${option}`).join("\n")}` : ` ${picked.join()}`;
+  return (asking.length > 1 ? `${goal.title}:${list}` : list).trim();
 }
 
 /** Length of the goal name that a message starts with, as replyFor writes it. */
 function nameLength(goal: Goal, message: string): number {
-  const name = `${goal.title}: `;
-  return message.startsWith(name) ? name.length : 0;
+  const name = `${goal.title}:`;
+  return message.startsWith(name) && /\s/.test(message.charAt(name.length)) ? name.length + 1 : 0;
 }
 
 /** The longest name counts: "Print: Cover: Yes" is for the goal "Print: Cover", not for "Print". */
@@ -53,18 +55,27 @@ export function replyTo(goal: Goal, sent: string[], asking: Goal[]): string | nu
   return sent.filter((message) => !namesOther(goal, message, asking)).at(-1) ?? null;
 }
 
-/** The option that a message from the user picks, also when the message words it a little differently. */
-export function chosenOption(goal: Goal, reply: string, asking: Goal[]): string | null {
-  if (namesOther(goal, reply, asking)) return null;
+/** The options that a message from the user picks, also when the message words them a little differently. */
+export function chosenOptions(goal: Goal, reply: string, asking: Goal[]): string[] {
+  if (namesOther(goal, reply, asking)) return [];
   const options = goal.options ?? [];
   const text = reply.slice(nameLength(goal, reply)).trim();
-  const exact = [reply.trim(), text].find((it) => options.includes(it));
-  if (exact !== undefined) return exact;
+  const same = [reply.trim(), text].find((it) => options.includes(it));
+  if (same !== undefined) return [same];
   // Short options such as "No" must match exactly: "Not yet" contains one.
+  const long = (value: string) => value.length > 3;
+  if (goal.multiple) {
+    const parts = text.split(/[\n,:]/).map((part) => part.replace(/^\s*[-*]\s+/, "").trim());
+    const exact = (option: string) => parts.includes(option);
+    const found = options.filter((option) => exact(option) || (long(option) && text.includes(option)));
+    if (found.length > 0) {
+      return found.filter((option) => exact(option) || !found.some((other) => other !== option && other.includes(option)));
+    }
+  }
   const near = options.filter(
-    (option) => Math.min(option.length, text.length) > 3 && (text.includes(option) || option.includes(text)),
+    (option) => long(option) && long(text) && (text.includes(option) || option.includes(text)),
   );
-  return near.length === 1 ? near[0]! : null;
+  return near.length === 1 ? near : [];
 }
 
 export function summarizeGoals(value: unknown): GoalSummary | null {

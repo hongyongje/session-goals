@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chosenOption, type GoalStatus, replyFor, replyTo, summarizeGoals } from "./goals.ts";
+import { chosenOptions, type GoalStatus, replyFor, replyTo, summarizeGoals } from "./goals.ts";
 
 const goals = (...statuses: GoalStatus[]) =>
   statuses.map((status, index) => ({ title: `Goal ${index + 1}`, status }));
@@ -44,23 +44,42 @@ test("only blocked goals ask, and a reply names its goal when several ask", () =
   ];
   const [goal, ...rest] = summarizeGoals(list)?.asking ?? [];
   assert.deepEqual([goal?.title, rest.length], ["A", 0]);
-  assert.equal(replyFor(goal!, "Approved", [goal!]), "Approved");
-  assert.equal(replyFor(goal!, "Approved", [goal!, goal!]), "A: Approved");
+  assert.equal(replyFor(goal!, ["Approved"], [goal!]), "Approved");
+  assert.equal(replyFor(goal!, ["Approved"], [goal!, goal!]), "A: Approved");
 });
 
 test("a message picks the option it names", () => {
   const goal = { title: "Print", status: "blocked" as const, options: ["Print in color", "Print in black"] };
   const other = { title: "Cover", status: "blocked" as const, options: ["Print in color"] };
-  const pick = (reply: string) => chosenOption(goal, reply, [goal, other]);
-  assert.equal(pick("Print in color"), "Print in color");
-  assert.equal(pick("Print: Print in black"), "Print in black");
-  assert.equal(pick("in color"), "Print in color");
-  assert.equal(pick("Print in"), null);
-  assert.equal(pick("Cover: Print in color"), null);
-  assert.equal(pick("What is left?"), null);
+  const pick = (reply: string) => chosenOptions(goal, reply, [goal, other]);
+  assert.deepEqual(pick("Print in color"), ["Print in color"]);
+  assert.deepEqual(pick("Print: Print in black"), ["Print in black"]);
+  assert.deepEqual(pick("in color"), ["Print in color"]);
+  assert.deepEqual(pick("Print in"), []);
+  assert.deepEqual(pick("Print in color, Print in black"), []);
+  assert.deepEqual(pick("Cover: Print in color"), []);
+  assert.deepEqual(pick("What is left?"), []);
   const short = { title: "Send", status: "blocked" as const, options: ["Yes", "No"] };
-  assert.equal(chosenOption(short, "No", [short]), "No");
-  assert.equal(chosenOption(short, "Not yet", [short]), null);
+  assert.deepEqual(chosenOptions(short, "No", [short]), ["No"]);
+  assert.deepEqual(chosenOptions(short, "Not yet", [short]), []);
+});
+
+test("a goal can take several options in one message", () => {
+  const options = ["CI", "Fix the login", "Fix the login page", "Tax, 2026"];
+  const goal = { title: "Next", status: "blocked" as const, options, multiple: true };
+  const other = { title: "Cover", status: "blocked" as const, options: ["CI"] };
+  for (const asking of [[goal], [goal, other]]) {
+    for (const picked of [["CI"], ["CI", "Fix the login page"], ["Fix the login", "Fix the login page"], options]) {
+      assert.deepEqual(chosenOptions(goal, replyFor(goal, picked, asking), asking), picked);
+    }
+  }
+  assert.equal(replyFor(goal, ["CI", "Fix the login"], [goal]), "- CI\n- Fix the login");
+  assert.deepEqual(chosenOptions(goal, "Which: CI, Fix the login page", [goal]), ["CI", "Fix the login page"]);
+  assert.deepEqual(chosenOptions(goal, "CI, Fix the login page", [goal]), ["CI", "Fix the login page"]);
+  for (const picked of [["CI"], ["CI", "Fix the login"]]) {
+    assert.deepEqual(chosenOptions(other, replyFor(goal, picked, [goal, other]), [goal, other]), []);
+  }
+  assert.deepEqual(chosenOptions(goal, "What is left?", [goal]), []);
 });
 
 test("every option that is sent picks itself, also a short one with the goal name", () => {
@@ -72,9 +91,9 @@ test("every option that is sent picks itself, also a short one with the goal nam
   for (const asking of [list, list.slice(0, 1), list.slice(1, 2)]) {
     for (const goal of asking) {
       for (const option of goal.options) {
-        const sent = replyFor(goal, option, asking);
+        const sent = replyFor(goal, [option], asking);
         for (const other of asking) {
-          assert.equal(chosenOption(other, sent, asking), other === goal ? option : null, `${other.title} < ${sent}`);
+          assert.deepEqual(chosenOptions(other, sent, asking), other === goal ? [option] : [], `${other.title} < ${sent}`);
         }
       }
     }
